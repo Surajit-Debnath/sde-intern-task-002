@@ -1,5 +1,7 @@
 import { Hono } from 'hono'
-import { isNonEmptyString, isRecord } from '../utils/validation'
+import type { Balance, Bill, Member, Share } from '../types'
+import { splitBill } from '../utils/split'
+import { isNonEmptyString, isPositiveInteger, isRecord } from '../utils/validation'
 
 const homes = new Hono<{ Bindings: Env }>()
 
@@ -45,6 +47,142 @@ homes.post('/:homeId/members', async (c) => {
     .run()
 
   return c.json({ id, homeId, name }, 201)
+})
+
+homes.post('/:homeId/bills', async (c) => {
+  const homeId = c.req.param('homeId')
+  const db = c.env.DB
+
+  // 1. Check if the home exists
+  const home = await db
+    .prepare('SELECT id FROM homes WHERE id = ?')
+    .bind(homeId)
+    .first<{ id: string }>()
+
+  if (!home) {
+    return c.json({ error: 'Home not found' }, 404)
+  }
+
+  // 2. Validate request body
+  const body: unknown = await c.req.json().catch(() => null)
+
+  if (!isRecord(body)) {
+    return c.json({ error: 'Invalid request body' }, 400)
+  }
+
+  if (!isPositiveInteger(body.totalCents)) {
+    return c.json({ error: 'Total must be a positive whole number' }, 422)
+  }
+
+  if (!isNonEmptyString(body.title)) {
+    return c.json({ error: 'Valid title is required' }, 400)
+  }
+
+  const title = body.title.trim()
+  const totalCents = body.totalCents
+
+  // 3. Retrieve members in joining order
+  const { results: members } = await db
+    .prepare(
+      `SELECT id, name FROM members
+       WHERE home_id = ?
+       ORDER BY join_order ASC`,
+    )
+    .bind(homeId)
+    .all<Member>()
+
+  if (members.length === 0) {
+    return c.json({ error: 'Home has no members' }, 422)
+  }
+
+  // 4. Calculate individual shares
+  const amounts = splitBill(totalCents, members.length)
+  const billId = crypto.randomUUID()
+
+  const shares: Share[] = members.map((member, index) => {
+    const amountCents = amounts[index]
+
+    if (amountCents === undefined) {
+      throw new Error('Share calculation failed')
+    }
+
+    return {
+      id: crypto.randomUUID(),
+      memberId: member.id,
+      amountCents,
+      paidAt: null,
+    }
+  })
+
+  // 5. Prepare bill insertion
+  const billStatement = db
+    .prepare(
+      `INSERT INTO bills (id, home_id, title, total_cents)
+       VALUES (?, ?, ?, ?)`,
+    )
+    .bind(billId, homeId, title, totalCents)
+
+  // 6. Prepare share insertions
+  const shareStatements = shares.map((share) =>
+    db
+      .prepare(
+        `INSERT INTO shares
+         (id, bill_id, member_id, amount_cents)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .bind(share.id, billId, share.memberId, share.amountCents),
+  )
+
+  // 7. Execute all insertions atomically
+  await db.batch([billStatement, ...shareStatements])
+
+  // 8. Return the created bill
+  const bill: Bill = {
+    id: billId,
+    homeId,
+    title,
+    totalCents,
+    shares,
+  }
+
+  return c.json(bill, 201)
+})
+
+homes.get('/:homeId/balances', async (c) => {
+  const homeId = c.req.param('homeId')
+  const db = c.env.DB
+
+  // 1. Check whether the home exists
+  const home = await db
+    .prepare('SELECT id FROM homes WHERE id = ?')
+    .bind(homeId)
+    .first<{ id: string }>()
+
+  if (!home) {
+    return c.json({ error: 'Home not found' }, 404)
+  }
+
+  // 2. Calculate outstanding balances
+  const { results: balances } = await db
+    .prepare(
+      `SELECT
+         m.id AS memberId,
+         m.name,
+         COALESCE(SUM(s.amount_cents), 0)
+           AS outstandingCents
+       FROM members m
+       LEFT JOIN shares s
+         ON s.member_id = m.id
+         AND s.paid_at IS NULL
+       WHERE m.home_id = ?
+       GROUP BY m.id, m.name, m.join_order
+       ORDER BY m.join_order ASC`,
+    )
+    .bind(homeId)
+    .all<Balance>()
+
+  // 3. Return balances
+  return c.json({ balances }, 200)
 })
 
 export default homes
