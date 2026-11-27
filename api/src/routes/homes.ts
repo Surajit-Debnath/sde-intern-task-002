@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import type { Balance, Bill, Member, Share } from '../types'
+import type { Balance, Bill, Home, Member, Share } from '../types'
 import { splitBill } from '../utils/split'
 import { isNonEmptyString, isPositiveInteger, isRecord } from '../utils/validation'
 
@@ -185,4 +185,107 @@ homes.get('/:homeId/balances', async (c) => {
   return c.json({ balances }, 200)
 })
 
+//extra api for frontend
+homes.get('/', async (c) => {
+  const { results } = await c.env.DB.prepare(
+    'SELECT id, name FROM homes ORDER BY name, id',
+  ).all<Home>()
+
+  return c.json({ homes: results }, 200)
+})
+
+homes.get('/:homeId', async (c) => {
+  const homeId = c.req.param('homeId')
+
+  const home = await c.env.DB.prepare('SELECT id, name FROM homes WHERE id = ?')
+    .bind(homeId)
+    .first<Home>()
+
+  if (!home) {
+    return c.json({ error: 'Home not found' }, 404)
+  }
+
+  return c.json(home, 200)
+})
+
+homes.get('/:homeId/members', async (c) => {
+  const homeId = c.req.param('homeId')
+  const db = c.env.DB
+
+  const home = await db.prepare('SELECT id FROM homes WHERE id = ?').bind(homeId).first<Home>()
+
+  if (!home) {
+    return c.json({ error: 'Home not found' }, 404)
+  }
+
+  const { results: members } = await db
+    .prepare(
+      `SELECT id, name
+       FROM members
+       WHERE home_id = ?
+       ORDER BY join_order ASC`,
+    )
+    .bind(homeId)
+    .all<Member>()
+
+  return c.json({ members }, 200)
+})
+
+homes.get('/:homeId/bills', async (c) => {
+  const homeId = c.req.param('homeId')
+  const db = c.env.DB
+
+  const home = await db.prepare('SELECT id FROM homes WHERE id = ?').bind(homeId).first<Home>()
+
+  if (!home) {
+    return c.json({ error: 'Home not found' }, 404)
+  }
+
+  const { results: bills } = await db
+    .prepare(
+      `SELECT
+         id,
+         home_id AS homeId,
+         title,
+         total_cents AS totalCents
+       FROM bills
+       WHERE home_id = ?
+       ORDER BY rowid ASC`,
+    )
+    .bind(homeId)
+    .all<Omit<Bill, 'shares'>>()
+
+  const { results: shares } = await db
+    .prepare(
+      `SELECT
+         s.id,
+         s.bill_id AS billId,
+         s.member_id AS memberId,
+         s.amount_cents AS amountCents,
+         s.paid_at AS paidAt
+       FROM shares s
+       JOIN bills b ON b.id = s.bill_id
+       JOIN members m ON m.id = s.member_id
+       WHERE b.home_id = ?
+       ORDER BY m.join_order ASC`,
+    )
+    .bind(homeId)
+    .all<Share & { billId: string }>()
+
+  const sharesByBill = new Map<string, Share[]>()
+
+  for (const { billId, ...share } of shares) {
+    const existing = sharesByBill.get(billId) ?? []
+
+    existing.push(share)
+    sharesByBill.set(billId, existing)
+  }
+
+  const response: Bill[] = bills.map((bill) => ({
+    ...bill,
+    shares: sharesByBill.get(bill.id) ?? [],
+  }))
+
+  return c.json({ bills: response }, 200)
+})
 export default homes

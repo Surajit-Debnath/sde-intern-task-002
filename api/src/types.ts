@@ -26,3 +26,8 @@ export interface Balance {
   name: string
   outstandingCents: number
 }
+
+export interface Home {
+  id: string
+  name: string
+}
