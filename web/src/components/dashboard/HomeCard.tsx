@@ -1,9 +1,19 @@
-import { Calculator, House, Receipt, ReceiptText, Trash2, UserPlus, Users } from 'lucide-react'
+import {
+  Calculator,
+  ChartNoAxesCombined,
+  House,
+  Receipt,
+  ReceiptText,
+  Trash2,
+  UserPlus,
+  Users,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useHomeData } from '../../hooks/useHomeData'
 import { useSharePayment } from '../../hooks/useSharePayment'
 import type { Home } from '../../types'
 import { formatCurrency } from '../../utils/currency'
+import AnalyticsDashboard from '../analytics/AnalyticsDashboard'
 import AddMemberForm from '../forms/AddMemberForm'
 import CreateBillForm from '../forms/CreateBillForm'
 import DeleteHomeForm from '../forms/DeleteHomeForm'
@@ -31,12 +41,12 @@ export default function HomeCard({ home, onDelete }: HomeCardProps) {
   const [showBillHistory, setShowBillHistory] = useState(false)
   const [showDeleteForm, setShowDeleteForm] = useState(false)
   const [showSplit, setShowSplit] = useState(false)
+  const [showAnalytics, setShowAnalytics] = useState(false)
 
   // Form processing states
   const [memberFormBusy, setMemberFormBusy] = useState(false)
   const [billFormBusy, setBillFormBusy] = useState(false)
   const [deleteFormBusy, setDeleteFormBusy] = useState(false)
-
   // Home data
   const { members, bills, balances, totalOutstanding, loading, error, refresh, applyPayment } =
     useHomeData(home.id)
@@ -44,7 +54,8 @@ export default function HomeCard({ home, onDelete }: HomeCardProps) {
   // Payment management
   const { payShare, isPaying, getPaymentError, isBusy: paymentBusy } = useSharePayment()
 
-  const modalOpen = showMemberForm || showBillForm || showBillHistory || showDeleteForm
+  const modalOpen =
+    showMemberForm || showBillForm || showBillHistory || showDeleteForm || showAnalytics
 
   // Calculate total bill amount
   const totalBillAmount = bills.reduce((total, bill) => total + bill.totalCents, 0)
@@ -120,6 +131,14 @@ export default function HomeCard({ home, onDelete }: HomeCardProps) {
     setDeleteFormBusy(false)
     setShowDeleteForm(false)
     onDelete(homeId)
+  }
+  // Analytics modal
+  function handleOpenAnalytics() {
+    setShowAnalytics(true)
+  }
+
+  function handleCloseAnalytics() {
+    setShowAnalytics(false)
   }
 
   // Record individual share payment
@@ -314,10 +333,21 @@ export default function HomeCard({ home, onDelete }: HomeCardProps) {
                 View Bills
               </button>
             </div>
+
+            {/* View Analytics */}
+            <button
+              type="button"
+              onClick={handleOpenAnalytics}
+              disabled={loading || Boolean(error) || modalOpen || paymentBusy}
+              aria-haspopup="dialog"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-primary-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <ChartNoAxesCombined size={18} />
+              View Analytics
+            </button>
           </>
         )}
       </article>
-
       {/* Add Member Modal */}
       <Modal
         isOpen={showMemberForm}
@@ -384,6 +414,23 @@ export default function HomeCard({ home, onDelete }: HomeCardProps) {
           onClose={closeDeleteForm}
           onBusyChange={setDeleteFormBusy}
         />
+      </Modal>
+
+      {/* Analytics Modal */}
+      <Modal
+        isOpen={showAnalytics}
+        onClose={handleCloseAnalytics}
+        title={`Home Analytics — ${home.name}`}
+        size="xl"
+      >
+        {showAnalytics && (
+          <AnalyticsDashboard
+            homeName={home.name}
+            bills={bills}
+            members={members}
+            onClose={handleCloseAnalytics}
+          />
+        )}
       </Modal>
     </>
   )
