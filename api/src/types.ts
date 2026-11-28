@@ -31,3 +31,14 @@ export interface Home {
   id: string
   name: string
 }
+
+export type Bindings = {
+  DB: D1Database
+  GEMINI_API_KEY?: string
+  GEMINI_MODEL?: string
+}
+export interface ReceiptExtraction {
+  title: string | null
+  amount: string | null
+  currency: string | null
+}

@@ -3,4 +3,5 @@ packages:
   - web
 allowBuilds:
   esbuild: true
+  tesseract.js: true
   workerd: true

@@ -2,6 +2,11 @@ import { Hono } from 'hono'
 import type { Balance, Bill, Home, Member, Share } from '../types'
 import { splitBill } from '../utils/split'
 import { isNonEmptyString, isPositiveInteger, isRecord } from '../utils/validation'
+export type Env = {
+  DB: D1Database
+  GEMINI_API_KEY?: string
+  GEMINI_MODEL?: string
+}
 
 const homes = new Hono<{ Bindings: Env }>()
 
@@ -288,4 +293,61 @@ homes.get('/:homeId/bills', async (c) => {
 
   return c.json({ bills: response }, 200)
 })
+
+homes.delete('/:homeId', async (c) => {
+  const homeId = c.req.param('homeId')
+  const db = c.env.DB
+
+  const results = await db.batch([
+    // Delete all shares associated with the home
+    db
+      .prepare(`
+        DELETE FROM shares
+        WHERE bill_id IN (
+          SELECT id FROM bills
+          WHERE home_id = ?
+        )
+      `)
+      .bind(homeId),
+
+    // Delete all bills associated with the home
+    db
+      .prepare(`
+        DELETE FROM bills
+        WHERE home_id = ?
+      `)
+      .bind(homeId),
+
+    // Delete all members associated with the home
+    db
+      .prepare(`
+        DELETE FROM members
+        WHERE home_id = ?
+      `)
+      .bind(homeId),
+
+    // Finally, delete the home
+    db
+      .prepare(`
+        DELETE FROM homes
+        WHERE id = ?
+      `)
+      .bind(homeId),
+  ])
+
+  const deletedHome = results[3]
+
+  if (!deletedHome?.meta.changes) {
+    return c.json({ error: 'Home not found' }, 404)
+  }
+
+  return c.json(
+    {
+      message: 'Home deleted successfully',
+      id: homeId,
+    },
+    200,
+  )
+})
+
 export default homes
